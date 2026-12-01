@@ -1,0 +1,12 @@
+# Copy to config.toml and edit. Run: python -m auto_trader.main --config config.toml
+dry_run = true                 # log mutations instead of submitting; override with --live / --dry-run
+attribution_db = "orders.db"   # SQLite file holding the order_id -> strategy_id mapping
+log_level = "INFO"
+token_ids = [
+    # CLOB token IDs (outcome asset IDs) to subscribe to
+]
+
+[[strategies]]
+class = "auto_trader.strategy.examples:NoopStrategy"
+# name = "noop-1"              # optional; overrides the class-level name (must be unique)
+[strategies.params]            # passed to the strategy constructor as kwargs
