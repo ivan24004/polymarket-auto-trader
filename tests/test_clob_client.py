@@ -72,6 +72,19 @@ async def test_from_env_derives_when_incomplete():
     assert c._client.create_kwargs["wallet"] is None
 
 
+async def test_from_env_wallet_api_keys():
+    c = await clob_client.ClobClient.from_env(ENV)
+    assert c._client.create_kwargs["api_key"] is None
+    env = {**ENV, "POLY_BUILDER_API_KEY": "bk", "POLY_BUILDER_SECRET": "bs", "POLY_BUILDER_PASSPHRASE": "bp"}
+    c = await clob_client.ClobClient.from_env(env)
+    assert isinstance(c._client.create_kwargs["api_key"], clob_client.BuilderApiKey)
+    addr = "0x" + "11" * 20
+    env = {**ENV, "POLY_RELAYER_API_KEY": "rk", "POLY_RELAYER_ADDRESS": addr}
+    c = await clob_client.ClobClient.from_env(env)
+    api_key = c._client.create_kwargs["api_key"]
+    assert isinstance(api_key, clob_client.RelayerApiKey) and api_key.address.lower() == addr
+
+
 async def test_from_env_requires_private_key():
     with pytest.raises(RuntimeError):
         await clob_client.ClobClient.from_env({})

@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Any
 
 from polymarket import AsyncSecureClient
+from polymarket.auth import ApiKey, BuilderApiKey, RelayerApiKey
 from polymarket.models.clob.api_key import ApiKeyCreds
 from polymarket.models.clob.order_response import AcceptedOrder
 
@@ -35,7 +36,10 @@ class ClobClient:
         Required: ``POLY_PRIVATE_KEY``. Optional: ``POLY_ADDRESS`` (wallet to trade
         for; defaults to the signer's Deposit Wallet) and ``POLY_API_KEY``,
         ``POLY_API_SECRET``, ``POLY_PASSPHRASE`` (derived from the private key if
-        any is missing).
+        any is missing). Deploying a new Deposit Wallet (no ``POLY_ADDRESS`` and none
+        deployed yet) also needs a Builder key (``POLY_BUILDER_API_KEY``,
+        ``POLY_BUILDER_SECRET``, ``POLY_BUILDER_PASSPHRASE``) or a Relayer key
+        (``POLY_RELAYER_API_KEY``, ``POLY_RELAYER_ADDRESS``).
         """
         env = os.environ if env is None else env
         key = env.get("POLY_PRIVATE_KEY")
@@ -52,7 +56,10 @@ class ClobClient:
         else:
             log.warning("POLY_API_KEY/POLY_API_SECRET/POLY_PASSPHRASE incomplete; deriving API creds")
         client = await AsyncSecureClient.create(
-            private_key=key, wallet=env.get("POLY_ADDRESS") or None, credentials=creds
+            private_key=key,
+            wallet=env.get("POLY_ADDRESS") or None,
+            credentials=creds,
+            api_key=_wallet_api_key(env),
         )
         return cls(client)
 
@@ -110,6 +117,16 @@ class ClobClient:
 
     async def close(self) -> None:
         await self._client.close()
+
+
+def _wallet_api_key(env: Mapping[str, str]) -> ApiKey | None:
+    builder = [env.get(f"POLY_BUILDER_{n}") for n in ("API_KEY", "SECRET", "PASSPHRASE")]
+    if all(builder):
+        return BuilderApiKey(key=builder[0], secret=builder[1], passphrase=builder[2])
+    relayer_key, relayer_addr = env.get("POLY_RELAYER_API_KEY"), env.get("POLY_RELAYER_ADDRESS")
+    if relayer_key and relayer_addr:
+        return RelayerApiKey(key=relayer_key, address=relayer_addr)
+    return None
 
 
 def _cancel_dict(resp: Any) -> dict[str, Any]:

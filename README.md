@@ -38,6 +38,8 @@ Live mode reads credentials from the environment:
 | `POLY_PRIVATE_KEY` | yes | Signing key |
 | `POLY_API_KEY`, `POLY_API_SECRET`, `POLY_PASSPHRASE` | no | L2 API creds; derived from the private key if any is missing |
 | `POLY_ADDRESS` | no | Wallet to trade for; defaults to the signer's Deposit Wallet |
+| `POLY_BUILDER_API_KEY`, `POLY_BUILDER_SECRET`, `POLY_BUILDER_PASSPHRASE` | no | Builder key; or use the Relayer key below. One is needed only to deploy a new Deposit Wallet |
+| `POLY_RELAYER_API_KEY`, `POLY_RELAYER_ADDRESS` | no | Relayer key (alternative to the Builder key) |
 
 ## Writing a strategy
 
