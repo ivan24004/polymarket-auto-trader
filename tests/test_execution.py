@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import sqlite3
 
 import pytest
 
@@ -154,3 +155,15 @@ async def test_cancelled_submit_still_records_in_flight_order(store):
     with pytest.raises(asyncio.CancelledError):
         await task
     assert store.strategy_for("0xorder") == "s"
+
+
+async def test_attribution_failure_keeps_exchange_order_id(store, caplog):
+    def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("disk full")
+
+    store.record = broken
+    res = await ExecutionEngine(store, client=FakeClient(), dry_run=False).submit(
+        InsertOrder("tok", Side.BUY, 0.5, 1, strategy_id="s")
+    )
+    assert res.result is Result.ERROR and res.order_id == "0xorder" and "disk full" in res.error
+    assert records(caplog)[0]["order_id"] == "0xorder"

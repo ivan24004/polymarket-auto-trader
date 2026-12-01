@@ -129,7 +129,13 @@ class ExecutionEngine:
         order_id = resp.get("orderID") or resp.get("orderId")
         if not resp.get("success", bool(order_id)) or not order_id:
             return ExecutionResult(Result.ERROR, order_id=order_id, error=resp.get("errorMsg") or str(resp))
-        self.store.record(order_id, m, dry_run=False)
+        try:
+            self.store.record(order_id, m, dry_run=False)
+        except Exception as exc:
+            log.critical("order %s is live but attribution write failed", order_id, exc_info=True)
+            return ExecutionResult(
+                Result.ERROR, order_id=order_id, error=f"order placed; attribution write failed: {exc}"
+            )
         return ExecutionResult(Result.ACCEPTED, order_id=order_id)
 
     async def _cancel(self, m: CancelOrder) -> ExecutionResult:
