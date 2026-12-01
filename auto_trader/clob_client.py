@@ -1,66 +1,59 @@
-"""Async wrapper around the synchronous ``py-clob-client``."""
+"""Thin async wrapper around Polymarket's unified SDK (``polymarket-client``)."""
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-from py_clob_client.client import ClobClient as _PyClobClient
-from py_clob_client.clob_types import ApiCreds, OrderArgs
-from py_clob_client.clob_types import OrderType as _PyOrderType
+from polymarket import AsyncSecureClient
+from polymarket.models.clob.api_key import ApiKeyCreds
+from polymarket.models.clob.order_response import AcceptedOrder
 
 from .types import OrderType, Side
 
 log = logging.getLogger(__name__)
 
-DEFAULT_HOST = "https://clob.polymarket.com"
-POLYGON_CHAIN_ID = 137
-
 
 class ClobClient:
-    """Exposes ``place_order``, ``cancel_order``, ``cancel_all`` and ``get_order`` as
-    coroutines; blocking HTTP calls run in a worker thread."""
+    """Exposes ``place_order``, ``cancel_order``, ``cancel_all`` and ``get_order``.
 
-    def __init__(self, client: _PyClobClient) -> None:
+    Responses are plain dicts so the engine is independent of SDK model types:
+    ``place_order`` -> ``{"success", "orderID", "status", "errorMsg"}``;
+    cancels -> ``{"canceled": [...], "not_canceled": {order_id: reason}}``.
+    """
+
+    def __init__(self, client: AsyncSecureClient) -> None:
         self._client = client
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str] | None = None) -> ClobClient:
-        """Build a level-2 client from environment variables.
+    async def from_env(cls, env: Mapping[str, str] | None = None) -> ClobClient:
+        """Build an authenticated client from environment variables.
 
-        Required: ``POLY_PRIVATE_KEY``. Optional: ``POLY_API_KEY``,
+        Required: ``POLY_PRIVATE_KEY``. Optional: ``POLY_ADDRESS`` (wallet to trade
+        for; defaults to the signer's Deposit Wallet) and ``POLY_API_KEY``,
         ``POLY_API_SECRET``, ``POLY_PASSPHRASE`` (derived from the private key if
-        any is missing), ``POLY_ADDRESS`` (funder/proxy wallet),
-        ``POLY_SIGNATURE_TYPE`` (0 EOA, 1 email/Magic proxy, 2 browser-wallet proxy),
-        ``POLY_CLOB_HOST``, ``POLY_CHAIN_ID``.
+        any is missing).
         """
         env = os.environ if env is None else env
         key = env.get("POLY_PRIVATE_KEY")
         if not key:
             raise RuntimeError("POLY_PRIVATE_KEY is not set")
-        sig_type = env.get("POLY_SIGNATURE_TYPE")
-        client = _PyClobClient(
-            env.get("POLY_CLOB_HOST", DEFAULT_HOST),
-            chain_id=int(env.get("POLY_CHAIN_ID", POLYGON_CHAIN_ID)),
-            key=key,
-            signature_type=int(sig_type) if sig_type else None,
-            funder=env.get("POLY_ADDRESS") or None,
-        )
         api_key, secret, passphrase = (
             env.get("POLY_API_KEY"),
             env.get("POLY_API_SECRET"),
             env.get("POLY_PASSPHRASE"),
         )
+        creds = None
         if api_key and secret and passphrase:
-            creds = ApiCreds(api_key=api_key, api_secret=secret, api_passphrase=passphrase)
+            creds = ApiKeyCreds(key=api_key, secret=secret, passphrase=passphrase)
         else:
             log.warning("POLY_API_KEY/POLY_API_SECRET/POLY_PASSPHRASE incomplete; deriving API creds")
-            creds = client.create_or_derive_api_creds()
-        client.set_api_creds(creds)
+        client = await AsyncSecureClient.create(
+            private_key=key, wallet=env.get("POLY_ADDRESS") or None, credentials=creds
+        )
         return cls(client)
 
     async def place_order(
@@ -72,29 +65,51 @@ class ClobClient:
         order_type: OrderType = OrderType.GTC,
         expiration: int | None = None,
     ) -> dict[str, Any]:
-        def _place() -> dict[str, Any]:
-            # The SDK rounds off-tick prices to the nearest tick, which can move a limit
-            # past what the strategy asked for; reject instead.
-            tick = Decimal(str(self._client.get_tick_size(token_id)))
-            if Decimal(str(price)) % tick != 0:
-                raise ValueError(f"price {price} is not a multiple of tick size {tick} for {token_id}")
-            args = OrderArgs(
+        """GTC/GTD become limit orders. FOK/FAK become market orders bounded by
+        ``price``: a BUY spends up to ``price * size`` USDC, a SELL sells ``size`` shares.
+        The SDK rejects prices that are not a multiple of the market's tick size."""
+        side_s, order_type = Side(side).value, OrderType(order_type)
+        px, qty = Decimal(str(price)), Decimal(str(size))
+        if order_type in (OrderType.GTC, OrderType.GTD):
+            resp = await self._client.place_limit_order(
                 token_id=token_id,
-                price=price,
-                size=size,
-                side=Side(side).value,
-                expiration=expiration or 0,
+                side=side_s,
+                price=px,
+                size=qty,
+                expiration=expiration if order_type is OrderType.GTD else None,
             )
-            signed = self._client.create_order(args)
-            return self._client.post_order(signed, getattr(_PyOrderType, OrderType(order_type).value))
-
-        return await asyncio.to_thread(_place)
+        elif side_s == Side.BUY.value:
+            resp = await self._client.place_market_order(
+                token_id=token_id,
+                side="BUY",
+                amount=px * qty,
+                max_price=px,
+                order_type=order_type.value,
+            )
+        else:
+            resp = await self._client.place_market_order(
+                token_id=token_id,
+                side="SELL",
+                shares=qty,
+                min_price=px,
+                order_type=order_type.value,
+            )
+        if isinstance(resp, AcceptedOrder):
+            return {"success": True, "orderID": resp.order_id, "status": resp.status, "errorMsg": None}
+        return {"success": False, "orderID": None, "status": resp.code, "errorMsg": resp.message}
 
     async def cancel_order(self, order_id: str) -> dict[str, Any]:
-        return await asyncio.to_thread(self._client.cancel, order_id)
+        return _cancel_dict(await self._client.cancel_order(order_id=order_id))
 
     async def cancel_all(self) -> dict[str, Any]:
-        return await asyncio.to_thread(self._client.cancel_all)
+        return _cancel_dict(await self._client.cancel_all())
 
     async def get_order(self, order_id: str) -> dict[str, Any]:
-        return await asyncio.to_thread(self._client.get_order, order_id)
+        return (await self._client.get_order(order_id=order_id)).model_dump(mode="json")
+
+    async def close(self) -> None:
+        await self._client.close()
+
+
+def _cancel_dict(resp: Any) -> dict[str, Any]:
+    return {"canceled": list(resp.canceled), "not_canceled": dict(resp.not_canceled)}

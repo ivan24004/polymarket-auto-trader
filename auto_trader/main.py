@@ -7,14 +7,9 @@ import asyncio
 import importlib
 import logging
 import signal
-import sys
+import tomllib
 from dataclasses import dataclass, field
 from typing import Any
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 from .attribution import AttributionStore
 from .dispatcher import Dispatcher
@@ -73,7 +68,7 @@ async def run(config: Config) -> None:
     if not config.dry_run:
         from .clob_client import ClobClient
 
-        client = ClobClient.from_env()
+        client = await ClobClient.from_env()
 
     store = AttributionStore(config.attribution_db)
     engine = ExecutionEngine(store, client=client, dry_run=config.dry_run)
@@ -109,6 +104,8 @@ async def run(config: Config) -> None:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         store.close()
+        if client is not None:
+            await client.close()
         log.info("stopped")
 
 

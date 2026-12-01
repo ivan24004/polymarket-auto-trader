@@ -10,7 +10,7 @@ import logging
 import math
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from .attribution import AttributionStore
@@ -18,8 +18,8 @@ from .types import CancelOrder, InsertOrder, OrderMutation, OrderType, Side
 
 log = logging.getLogger(__name__)
 
-# The CLOB rejects GTD orders expiring less than a minute out.
-GTD_MIN_LIFETIME_S = 60
+# The CLOB rejects GTD orders expiring less than 3 minutes out.
+GTD_MIN_LIFETIME_S = 180
 
 
 class OrderClient(Protocol):
@@ -36,7 +36,7 @@ class OrderClient(Protocol):
     async def cancel_order(self, order_id: str) -> dict[str, Any]: ...
 
 
-class Result(str, enum.Enum):
+class Result(enum.StrEnum):
     ACCEPTED = "accepted"
     DRY_RUN = "dry_run"
     REJECTED = "rejected"
@@ -168,7 +168,7 @@ class ExecutionEngine:
 
     def _emit(self, m: OrderMutation, outcome: ExecutionResult) -> None:
         record = {
-            "ts": datetime.now(timezone.utc).isoformat(),
+            "ts": datetime.now(UTC).isoformat(),
             "epoch": time.time(),
             "strategy_id": getattr(m, "strategy_id", None),
             "action": "insert" if isinstance(m, InsertOrder) else "cancel",

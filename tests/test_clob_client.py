@@ -1,46 +1,52 @@
+from decimal import Decimal
+from types import SimpleNamespace
+
 import pytest
+from polymarket.models.clob.order_response import AcceptedOrder, RejectedOrder
 
 from auto_trader import clob_client
 from auto_trader.types import OrderType, Side
 
 
-class FakePy:
-    def __init__(self, host, chain_id=None, key=None, signature_type=None, funder=None):
-        self.init = {
-            "host": host,
-            "chain_id": chain_id,
-            "key": key,
-            "signature_type": signature_type,
-            "funder": funder,
-        }
-        self.creds = None
-        self.derived = False
-        self.posted = None
+class FakeSdk:
+    created = None
 
-    def create_or_derive_api_creds(self):
-        self.derived = True
-        return "derived"
+    def __init__(self):
+        self.calls = []
+        self.response = AcceptedOrder(
+            order_id="0x1",
+            status="live",
+            making_amount=0,
+            taking_amount=0,
+            trade_ids=(),
+            transactions_hashes=(),
+        )
 
-    def set_api_creds(self, creds):
-        self.creds = creds
+    @classmethod
+    async def create(cls, **kwargs):
+        inst = cls()
+        inst.create_kwargs = kwargs
+        cls.created = inst
+        return inst
 
-    def get_tick_size(self, token_id):
-        return "0.01"
+    async def place_limit_order(self, **kwargs):
+        self.calls.append(("limit", kwargs))
+        return self.response
 
-    def create_order(self, args):
-        return ("signed", args)
+    async def place_market_order(self, **kwargs):
+        self.calls.append(("market", kwargs))
+        return self.response
 
-    def post_order(self, signed, order_type):
-        self.posted = (signed, order_type)
-        return {"success": True, "orderID": "0x1"}
+    async def cancel_order(self, *, order_id):
+        return SimpleNamespace(canceled=(order_id,), not_canceled={})
 
-    def cancel(self, order_id):
-        return {"canceled": [order_id]}
+    async def cancel_all(self):
+        return SimpleNamespace(canceled=(), not_canceled={"0x9": "already filled"})
 
 
 @pytest.fixture(autouse=True)
-def fake_py(monkeypatch):
-    monkeypatch.setattr(clob_client, "_PyClobClient", FakePy)
+def fake_sdk(monkeypatch):
+    monkeypatch.setattr(clob_client, "AsyncSecureClient", FakeSdk)
 
 
 ENV = {
@@ -48,51 +54,82 @@ ENV = {
     "POLY_API_KEY": "k",
     "POLY_API_SECRET": "s",
     "POLY_PASSPHRASE": "p",
-    "POLY_ADDRESS": "0xfunder",
-    "POLY_SIGNATURE_TYPE": "2",
+    "POLY_ADDRESS": "0xwallet",
 }
 
 
-def test_from_env_uses_explicit_creds():
-    c = clob_client.ClobClient.from_env(ENV)
-    assert c._client.init == {
-        "host": clob_client.DEFAULT_HOST,
-        "chain_id": 137,
-        "key": "0xkey",
-        "signature_type": 2,
-        "funder": "0xfunder",
-    }
-    assert c._client.creds.api_key == "k" and c._client.creds.api_passphrase == "p"
-    assert not c._client.derived
+async def test_from_env_uses_explicit_creds():
+    c = await clob_client.ClobClient.from_env(ENV)
+    kwargs = c._client.create_kwargs
+    assert kwargs["private_key"] == "0xkey" and kwargs["wallet"] == "0xwallet"
+    creds = kwargs["credentials"]
+    assert (creds.key, creds.secret, creds.passphrase) == ("k", "s", "p")
 
 
-def test_from_env_derives_when_incomplete():
-    c = clob_client.ClobClient.from_env({"POLY_PRIVATE_KEY": "0xkey", "POLY_API_KEY": "k"})
-    assert c._client.derived and c._client.creds == "derived"
+async def test_from_env_derives_when_incomplete():
+    c = await clob_client.ClobClient.from_env({"POLY_PRIVATE_KEY": "0xkey", "POLY_API_KEY": "k"})
+    assert c._client.create_kwargs["credentials"] is None
+    assert c._client.create_kwargs["wallet"] is None
 
 
-def test_from_env_requires_private_key():
+async def test_from_env_requires_private_key():
     with pytest.raises(RuntimeError):
-        clob_client.ClobClient.from_env({})
+        await clob_client.ClobClient.from_env({})
 
 
-async def test_place_and_cancel():
-    c = clob_client.ClobClient.from_env(ENV)
-    assert (await c.place_order("tok", Side.BUY, 0.5, 10, OrderType.GTD, 1900000000))["orderID"] == "0x1"
-    (_, args), order_type = c._client.posted
-    assert (args.token_id, args.side, args.price, args.size, args.expiration, order_type) == (
-        "tok",
+async def test_limit_orders():
+    c = await clob_client.ClobClient.from_env(ENV)
+    assert await c.place_order("tok", Side.BUY, 0.5, 10) == {
+        "success": True,
+        "orderID": "0x1",
+        "status": "live",
+        "errorMsg": None,
+    }
+    await c.place_order("tok", Side.SELL, 0.5, 10, OrderType.GTD, 1900000000)
+    (_, gtc), (_, gtd) = c._client.calls
+    assert gtc == {
+        "token_id": "tok",
+        "side": "BUY",
+        "price": Decimal("0.5"),
+        "size": Decimal("10"),
+        "expiration": None,
+    }
+    assert gtd["side"] == "SELL" and gtd["expiration"] == 1900000000
+
+
+async def test_fok_fak_become_bounded_market_orders():
+    c = await clob_client.ClobClient.from_env(ENV)
+    await c.place_order("tok", Side.BUY, 0.4, 10, OrderType.FOK)
+    await c.place_order("tok", Side.SELL, 0.6, 5, OrderType.FAK)
+    (k1, buy), (k2, sell) = c._client.calls
+    assert k1 == k2 == "market"
+    assert (buy["side"], buy["amount"], buy["max_price"], buy["order_type"]) == (
         "BUY",
-        0.5,
-        10,
-        1900000000,
-        "GTD",
+        Decimal("4.0"),
+        Decimal("0.4"),
+        "FOK",
     )
-    assert await c.cancel_order("0x1") == {"canceled": ["0x1"]}
+    assert (sell["side"], sell["shares"], sell["min_price"], sell["order_type"]) == (
+        "SELL",
+        Decimal("5"),
+        Decimal("0.6"),
+        "FAK",
+    )
 
 
-async def test_place_rejects_off_tick_price():
-    c = clob_client.ClobClient.from_env(ENV)
-    with pytest.raises(ValueError, match="tick size"):
-        await c.place_order("tok", Side.BUY, 0.555, 10)
-    assert c._client.posted is None
+async def test_rejected_order_and_cancels():
+    c = await clob_client.ClobClient.from_env(ENV)
+    c._client.response = RejectedOrder(code=_any_code(), message="not enough balance")
+    resp = await c.place_order("tok", Side.BUY, 0.5, 10)
+    assert resp["success"] is False and resp["errorMsg"] == "not enough balance" and resp["orderID"] is None
+    assert await c.cancel_order("0x1") == {"canceled": ["0x1"], "not_canceled": {}}
+    assert await c.cancel_all() == {"canceled": [], "not_canceled": {"0x9": "already filled"}}
+
+
+def _any_code():
+    from typing import get_args
+
+    from polymarket.models.clob.order_response import OrderResponseErrorCode
+
+    args = get_args(OrderResponseErrorCode)
+    return args[0] if args else next(iter(OrderResponseErrorCode))

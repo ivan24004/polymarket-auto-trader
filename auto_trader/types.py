@@ -8,19 +8,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 
-class EventKind(str, enum.Enum):
+class EventKind(enum.StrEnum):
     BOOK = "book"
     PRICE_CHANGE = "price_change"
     LAST_TRADE_PRICE = "last_trade_price"
     TICK_SIZE_CHANGE = "tick_size_change"
 
 
-class Side(str, enum.Enum):
+class Side(enum.StrEnum):
     BUY = "BUY"
     SELL = "SELL"
 
 
-class OrderType(str, enum.Enum):
+class OrderType(enum.StrEnum):
     GTC = "GTC"
     GTD = "GTD"
     FOK = "FOK"
