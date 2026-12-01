@@ -60,6 +60,23 @@ class ExecutionEngine:
         self._lock = asyncio.Lock()
 
     async def submit(self, mutation: OrderMutation) -> ExecutionResult:
+        # An exchange call can't be recalled once sent, so finish (and record) it even if
+        # the caller is cancelled mid-flight; cancellation is re-raised afterwards.
+        task = asyncio.ensure_future(self._submit(mutation))
+        cancelled = False
+        while True:
+            try:
+                result = await asyncio.shield(task)
+                break
+            except asyncio.CancelledError:
+                if task.done():
+                    raise
+                cancelled = True
+        if cancelled:
+            raise asyncio.CancelledError
+        return result
+
+    async def _submit(self, mutation: OrderMutation) -> ExecutionResult:
         async with self._lock:
             try:
                 mutation = self._validate(mutation)

@@ -47,6 +47,7 @@ Live mode reads credentials from the environment:
 from auto_trader.strategy.base import Strategy
 from auto_trader.types import EventKind, InsertOrder, Side
 
+
 class JoinBestBid(Strategy):
     name = "join_best_bid"
 

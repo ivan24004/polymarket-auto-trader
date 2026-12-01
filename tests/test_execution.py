@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 
@@ -133,3 +134,23 @@ async def test_unsuccessful_place_response(store):
 def test_live_requires_client(store):
     with pytest.raises(ValueError):
         ExecutionEngine(store, dry_run=False)
+
+
+async def test_cancelled_submit_still_records_in_flight_order(store):
+    gate = asyncio.Event()
+
+    class SlowClient(FakeClient):
+        async def place_order(self, *args):
+            await gate.wait()
+            return await super().place_order(*args)
+
+    engine = ExecutionEngine(store, client=SlowClient(), dry_run=False)
+    task = asyncio.create_task(engine.submit(InsertOrder("tok", Side.BUY, 0.5, 1, strategy_id="s")))
+    await asyncio.sleep(0)
+    task.cancel()
+    await asyncio.sleep(0)
+    assert not task.done()
+    gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert store.strategy_for("0xorder") == "s"
