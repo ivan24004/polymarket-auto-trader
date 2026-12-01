@@ -24,6 +24,9 @@ class FakePy:
     def set_api_creds(self, creds):
         self.creds = creds
 
+    def get_tick_size(self, token_id):
+        return "0.01"
+
     def create_order(self, args):
         return ("signed", args)
 
@@ -86,3 +89,10 @@ async def test_place_and_cancel():
         "GTD",
     )
     assert await c.cancel_order("0x1") == {"canceled": ["0x1"]}
+
+
+async def test_place_rejects_off_tick_price():
+    c = clob_client.ClobClient.from_env(ENV)
+    with pytest.raises(ValueError, match="tick size"):
+        await c.place_order("tok", Side.BUY, 0.555, 10)
+    assert c._client.posted is None

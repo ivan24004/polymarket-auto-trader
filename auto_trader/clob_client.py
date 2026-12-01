@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 from py_clob_client.client import ClobClient as _PyClobClient
@@ -72,6 +73,11 @@ class ClobClient:
         expiration: int | None = None,
     ) -> dict[str, Any]:
         def _place() -> dict[str, Any]:
+            # The SDK rounds off-tick prices to the nearest tick, which can move a limit
+            # past what the strategy asked for; reject instead.
+            tick = Decimal(str(self._client.get_tick_size(token_id)))
+            if Decimal(str(price)) % tick != 0:
+                raise ValueError(f"price {price} is not a multiple of tick size {tick} for {token_id}")
             args = OrderArgs(
                 token_id=token_id,
                 price=price,
