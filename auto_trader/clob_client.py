@@ -66,7 +66,7 @@ class ClobClient:
         expiration: int | None = None,
     ) -> dict[str, Any]:
         """GTC/GTD become limit orders. FOK/FAK become market orders bounded by
-        ``price``: a BUY spends up to ``price * size`` USDC, a SELL sells ``size`` shares.
+        ``price``: a BUY spends up to ``price * size`` USDC including fees, a SELL sells ``size`` shares.
         The SDK rejects prices that are not a multiple of the market's tick size."""
         side_s, order_type = Side(side).value, OrderType(order_type)
         px, qty = Decimal(str(price)), Decimal(str(size))

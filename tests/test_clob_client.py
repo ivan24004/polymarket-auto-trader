@@ -103,8 +103,9 @@ async def test_fok_fak_become_bounded_market_orders():
     await c.place_order("tok", Side.SELL, 0.6, 5, OrderType.FAK)
     (k1, buy), (k2, sell) = c._client.calls
     assert k1 == k2 == "market"
-    assert (buy["side"], buy["amount"], buy["max_price"], buy["order_type"]) == (
+    assert (buy["side"], buy["amount"], buy["max_spend"], buy["max_price"], buy["order_type"]) == (
         "BUY",
+        Decimal("4.0"),
         Decimal("4.0"),
         Decimal("0.4"),
         "FOK",
