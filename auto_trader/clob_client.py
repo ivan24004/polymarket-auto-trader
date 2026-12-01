@@ -83,6 +83,7 @@ class ClobClient:
                 token_id=token_id,
                 side="BUY",
                 amount=px * qty,
+                max_spend=px * qty,
                 max_price=px,
                 order_type=order_type.value,
             )
