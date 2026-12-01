@@ -55,6 +55,7 @@ async def test_dry_run_logs_and_records(store, caplog):
         "price": 0.42,
         "size": 10,
         "order_type": "GTC",
+        "expiration": None,
     }
     assert json.loads(caplog.records[-1].getMessage())["order_id"] == res.order_id
     assert "ts" in rec
