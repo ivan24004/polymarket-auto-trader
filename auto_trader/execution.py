@@ -18,10 +18,19 @@ from .types import CancelOrder, InsertOrder, OrderMutation, OrderType, Side
 
 log = logging.getLogger(__name__)
 
+# The CLOB rejects GTD orders expiring less than a minute out.
+GTD_MIN_LIFETIME_S = 60
+
 
 class OrderClient(Protocol):
     async def place_order(
-        self, token_id: str, side: Side, price: float, size: float, order_type: OrderType
+        self,
+        token_id: str,
+        side: Side,
+        price: float,
+        size: float,
+        order_type: OrderType,
+        expiration: int | None = None,
     ) -> dict[str, Any]: ...
 
     async def cancel_order(self, order_id: str) -> dict[str, Any]: ...
@@ -118,6 +127,14 @@ class ExecutionEngine:
             raise ValidationError(f"price {m.price!r} must be in (0, 1)")
         if not (isinstance(m.size, (int, float)) and math.isfinite(m.size) and m.size > 0):
             raise ValidationError(f"size {m.size!r} must be > 0")
+        if order_type is OrderType.GTD:
+            min_expiration = time.time() + GTD_MIN_LIFETIME_S
+            if not isinstance(m.expiration, int) or m.expiration <= min_expiration:
+                raise ValidationError(
+                    f"GTD expiration {m.expiration!r} must be an epoch second > now + {GTD_MIN_LIFETIME_S}s"
+                )
+        elif m.expiration:
+            raise ValidationError(f"expiration is only valid for GTD orders, not {order_type.value}")
         return dataclasses.replace(m, side=side, order_type=order_type)
 
     async def _insert(self, m: InsertOrder) -> ExecutionResult:
@@ -125,7 +142,7 @@ class ExecutionEngine:
             order_id = f"dry-{uuid.uuid4().hex}"
             self.store.record(order_id, m, dry_run=True)
             return ExecutionResult(Result.DRY_RUN, order_id=order_id)
-        resp = await self.client.place_order(m.token_id, m.side, m.price, m.size, m.order_type)
+        resp = await self.client.place_order(m.token_id, m.side, m.price, m.size, m.order_type, m.expiration)
         order_id = resp.get("orderID") or resp.get("orderId")
         if not resp.get("success", bool(order_id)) or not order_id:
             return ExecutionResult(Result.ERROR, order_id=order_id, error=resp.get("errorMsg") or str(resp))

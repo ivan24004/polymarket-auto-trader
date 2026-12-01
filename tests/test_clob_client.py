@@ -75,7 +75,14 @@ def test_from_env_requires_private_key():
 
 async def test_place_and_cancel():
     c = clob_client.ClobClient.from_env(ENV)
-    assert (await c.place_order("tok", Side.BUY, 0.5, 10, OrderType.GTD))["orderID"] == "0x1"
+    assert (await c.place_order("tok", Side.BUY, 0.5, 10, OrderType.GTD, 1900000000))["orderID"] == "0x1"
     (_, args), order_type = c._client.posted
-    assert (args.token_id, args.side, args.price, args.size, order_type) == ("tok", "BUY", 0.5, 10, "GTD")
+    assert (args.token_id, args.side, args.price, args.size, args.expiration, order_type) == (
+        "tok",
+        "BUY",
+        0.5,
+        10,
+        1900000000,
+        "GTD",
+    )
     assert await c.cancel_order("0x1") == {"canceled": ["0x1"]}

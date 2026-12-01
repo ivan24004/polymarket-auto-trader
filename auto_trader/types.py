@@ -60,6 +60,7 @@ class InsertOrder:
     price: float
     size: float
     order_type: OrderType = OrderType.GTC
+    expiration: int | None = None  # epoch seconds; required for GTD, unset otherwise
     strategy_id: str | None = None
 
 

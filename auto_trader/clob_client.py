@@ -69,9 +69,16 @@ class ClobClient:
         price: float,
         size: float,
         order_type: OrderType = OrderType.GTC,
+        expiration: int | None = None,
     ) -> dict[str, Any]:
         def _place() -> dict[str, Any]:
-            args = OrderArgs(token_id=token_id, price=price, size=size, side=Side(side).value)
+            args = OrderArgs(
+                token_id=token_id,
+                price=price,
+                size=size,
+                side=Side(side).value,
+                expiration=expiration or 0,
+            )
             signed = self._client.create_order(args)
             return self._client.post_order(signed, getattr(_PyOrderType, OrderType(order_type).value))
 

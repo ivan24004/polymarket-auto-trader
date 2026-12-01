@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import sqlite3
+import time
 
 import pytest
 
@@ -17,8 +18,8 @@ class FakeClient:
         self.raises = raises
         self.calls = []
 
-    async def place_order(self, token_id, side, price, size, order_type):
-        self.calls.append(("place", token_id, side, price, size, order_type))
+    async def place_order(self, token_id, side, price, size, order_type, expiration=None):
+        self.calls.append(("place", token_id, side, price, size, order_type, expiration))
         if self.raises:
             raise self.raises
         return self.place
@@ -68,7 +69,7 @@ async def test_live_insert_records_exchange_order_id(store, caplog):
     engine = ExecutionEngine(store, client=client, dry_run=False)
     res = await engine.submit(InsertOrder("tok", "SELL", 0.6, 5, order_type="FOK", strategy_id="s1"))
     assert res == type(res)(Result.ACCEPTED, order_id="0xorder")
-    assert client.calls == [("place", "tok", Side.SELL, 0.6, 5, OrderType.FOK)]
+    assert client.calls == [("place", "tok", Side.SELL, 0.6, 5, OrderType.FOK, None)]
     assert store.strategy_for("0xorder") == "s1"
     assert records(caplog)[0]["order_id"] == "0xorder"
 
@@ -107,6 +108,11 @@ async def test_cancel_not_cancelled_by_exchange(store):
         InsertOrder("tok", Side.BUY, 0.5, 0, strategy_id="s"),
         InsertOrder("tok", Side.BUY, 0.5, 1, order_type="IOC", strategy_id="s"),
         CancelOrder("", strategy_id="s"),
+        InsertOrder("tok", Side.BUY, 0.5, 1, order_type="GTD", strategy_id="s"),
+        InsertOrder(
+            "tok", Side.BUY, 0.5, 1, order_type="GTD", expiration=int(time.time()) + 30, strategy_id="s"
+        ),
+        InsertOrder("tok", Side.BUY, 0.5, 1, expiration=int(time.time()) + 3600, strategy_id="s"),
     ],
 )
 async def test_validation_rejects_without_calling_client(store, caplog, mutation):
@@ -167,3 +173,13 @@ async def test_attribution_failure_keeps_exchange_order_id(store, caplog):
     )
     assert res.result is Result.ERROR and res.order_id == "0xorder" and "disk full" in res.error
     assert records(caplog)[0]["order_id"] == "0xorder"
+
+
+async def test_gtd_passes_expiration(store):
+    client = FakeClient()
+    expiry = int(time.time()) + 3600
+    res = await ExecutionEngine(store, client=client, dry_run=False).submit(
+        InsertOrder("tok", Side.BUY, 0.5, 1, order_type=OrderType.GTD, expiration=expiry, strategy_id="s")
+    )
+    assert res.result is Result.ACCEPTED
+    assert client.calls[0][-2:] == (OrderType.GTD, expiry)
